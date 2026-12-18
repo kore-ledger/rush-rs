@@ -23,9 +23,10 @@ use actor::{
 use async_trait::async_trait;
 
 use chacha20poly1305::{
-    ChaCha20Poly1305, Nonce,
-    aead::{Aead, AeadCore, KeyInit, OsRng},
+    aead::{Aead, Generate, KeyInit},
+    ChaCha20Poly1305, Nonce
 };
+
 use memsecurity::EncryptedMem;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -394,7 +395,8 @@ impl<P: PersistentActor> Store<P> {
     {
         let key_box = match password {
             Some(key) => {
-                let mut key_box = EncryptedMem::new();
+                let mut key_box = EncryptedMem::new()
+                    .map_err(|e| Error::Store(format!("Can't initialize encrypted memory: {:?}", e)))?;
                 key_box.encrypt(&key).map_err(|e| {
                     Error::Store(format!("Can't encrypt password: {:?}", e))
                 })?;
@@ -441,11 +443,10 @@ impl<P: PersistentActor> Store<P> {
         E: Event + Serialize + DeserializeOwned,
     {
         debug!("Persisting event: {:?}", event);
-        let bin_config = bincode::config::standard();
 
         let bytes = if let Some(key_box) = &self.key_box {
             if let Ok(key) = key_box.decrypt() {
-                let bytes = bincode::serde::encode_to_vec(event, bin_config)
+                let bytes = rmp_serde::to_vec(event)
                     .map_err(|e| {
                         error!("Can't encode event: {}", e);
                         Error::Store(format!("Can't encode event: {}", e))
@@ -455,7 +456,7 @@ impl<P: PersistentActor> Store<P> {
                 return Err(Error::Store("Can't decrypt key".to_owned()));
             }
         } else {
-            bincode::serde::encode_to_vec(event, bin_config).map_err(|e| {
+            rmp_serde::to_vec(event).map_err(|e| {
                 error!("Can't encode event: {}", e);
                 Error::Store(format!("Can't encode event: {}", e))
             })?
@@ -503,11 +504,12 @@ impl<P: PersistentActor> Store<P> {
         E: Event + Serialize + DeserializeOwned,
     {
         debug!("Persisting event: {:?}", event);
-        let bin_config = bincode::config::standard();
+        
 
         let bytes = if let Some(key_box) = &self.key_box {
             if let Ok(key) = key_box.decrypt() {
-                let bytes = bincode::serde::encode_to_vec(event, bin_config)
+                
+                let bytes = rmp_serde::to_vec(event)
                     .map_err(|e| {
                         error!("Can't encode event: {}", e);
                         Error::Store(format!("Can't encode event: {}", e))
@@ -517,7 +519,7 @@ impl<P: PersistentActor> Store<P> {
                 return Err(Error::Store("Can't decrypt key".to_owned()));
             }
         } else {
-            bincode::serde::encode_to_vec(event, bin_config).map_err(|e| {
+            rmp_serde::to_vec(event).map_err(|e| {
                 error!("Can't encode event: {}", e);
                 Error::Store(format!("Can't encode event: {}", e))
             })?
@@ -538,27 +540,24 @@ impl<P: PersistentActor> Store<P> {
     ///
     fn last_event(&self) -> Result<Option<P::Event>, Error> {
         if let Some((_, data)) = self.events.last() {
-            let bin_config = bincode::config::standard();
 
             let event: P::Event = if let Some(key_box) = &self.key_box {
                 if let Ok(key) = key_box.decrypt() {
                     let data = self.decrypt(key.as_ref(), data.as_slice())?;
-                    bincode::serde::decode_from_slice(&data, bin_config)
+                    rmp_serde::from_slice(&data)
                         .map_err(|e| {
                             error!("Can't decode event: {}", e);
                             Error::Store(format!("Can't decode event: {}", e))
                         })?
-                        .0
                 } else {
                     return Err(Error::Store("Can't decrypt key".to_owned()));
                 }
             } else {
-                bincode::serde::decode_from_slice(&data, bin_config)
+                rmp_serde::from_slice(&data)
                     .map_err(|e| {
                         error!("Can't decode event: {}", e);
                         Error::Store(format!("Can't decode event: {}", e))
                     })?
-                    .0
             };
             Ok(Some(event))
         } else {
@@ -588,22 +587,18 @@ impl<P: PersistentActor> Store<P> {
             data
         };
 
-        let bin_config = bincode::config::standard();
-
         let state: (P, u64) =
-            bincode::serde::decode_from_slice(&bytes, bin_config)
+            rmp_serde::from_slice(&bytes)
                 .map_err(|e| {
                     error!("Can't decode state: {}", e);
                     Error::Store(format!("Can't decode state: {}", e))
-                })?
-                .0;
+                })?;
         Ok(Some(state))
     }
 
     /// Retrieve events.
     fn events(&mut self, from: u64, to: u64) -> Result<Vec<P::Event>, Error> {
         let mut events = Vec::new();
-        let bin_config = bincode::config::standard();
 
         for i in from..=to {
             if let Ok(data) = self.events.get(&format!("{:020}", i)) {
@@ -611,7 +606,7 @@ impl<P: PersistentActor> Store<P> {
                     if let Ok(key) = key_box.decrypt() {
                         let data =
                             self.decrypt(key.as_ref(), data.as_slice())?;
-                        bincode::serde::decode_from_slice(&data, bin_config)
+                        rmp_serde::from_slice(&data)
                             .map_err(|e| {
                                 error!("Can't decode event: {}", e);
                                 Error::Store(format!(
@@ -619,19 +614,17 @@ impl<P: PersistentActor> Store<P> {
                                     e
                                 ))
                             })?
-                            .0
                     } else {
                         return Err(Error::Store(
                             "Can't decrypt key".to_owned(),
                         ));
                     }
                 } else {
-                    bincode::serde::decode_from_slice(&data, bin_config)
+                    rmp_serde::from_slice(&data)
                         .map_err(|e| {
                             error!("Can't decode event: {}", e);
                             Error::Store(format!("Can't decode event: {}", e))
                         })?
-                        .0
                 };
                 events.push(event);
             } else {
@@ -653,18 +646,14 @@ impl<P: PersistentActor> Store<P> {
     ///
     fn snapshot(&mut self, actor: &P) -> Result<(), Error> {
             debug!("Snapshotting state: {:?}", actor);
-            let bin_config = bincode::config::standard();
 
             self.state_counter = self.event_counter;
 
-            let data = bincode::serde::encode_to_vec(
-                (actor, self.state_counter),
-                bin_config,
-            )
-            .map_err(|e| {
-                error!("Can't encode actor: {}", e);
-                Error::Store(format!("Can't encode actor: {}", e))
-            })?;
+            let data = rmp_serde::to_vec(&(actor, self.state_counter))
+                .map_err(|e| {
+                    error!("Can't encode actor: {}", e);
+                    Error::Store(format!("Can't encode actor: {}", e))
+                })?;
             let bytes = if let Some(key_box) = &self.key_box {
                 if let Ok(key) = key_box.decrypt() {
                     self.encrypt(key.as_ref(), data.as_slice())?
@@ -752,8 +741,10 @@ impl<P: PersistentActor> Store<P> {
     /// Encrypt bytes.
     ///
     fn encrypt(&self, key: &[u8], bytes: &[u8]) -> Result<Vec<u8>, Error> {
-        let cipher = ChaCha20Poly1305::new(key.into());
-        let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng); // 96-bits; unique per message
+        let key = blake3::hash(key);
+        let cipher = ChaCha20Poly1305::new_from_slice(key.as_slice())
+            .map_err(|e| Error::Store(format!("Cipher init error: {}", e)))?;
+        let nonce = Nonce::generate(); // 96-bits; unique per message
         let ciphertext: Vec<u8> = cipher
             .encrypt(&nonce, bytes.as_ref())
             .map_err(|e| Error::Store(format!("Encrypt error: {}", e)))?;
@@ -764,13 +755,16 @@ impl<P: PersistentActor> Store<P> {
     /// Decrypt bytes
     ///
     fn decrypt(&self, key: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
-        let cipher = ChaCha20Poly1305::new(key.into());
+        let key = blake3::hash(key);
+        let cipher = ChaCha20Poly1305::new_from_slice(key.as_slice())
+            .map_err(|e| Error::Store(format!("Cipher init error: {}", e)))?;
         let nonce = ciphertext[..NONCE_SIZE].to_vec();
-        let nonce = Nonce::from_slice(&nonce);
+        let nonce = Nonce::try_from(nonce.as_slice())
+            .map_err(|e| Error::Store(format!("Nonce init error: {}", e)))?;
         let ciphertext = &ciphertext[NONCE_SIZE..];
 
         let plaintext = cipher
-            .decrypt(nonce, ciphertext)
+            .decrypt(&nonce, ciphertext)
             .map_err(|e| Error::Store(format!("Decrypt error: {}", e)))?;
         Ok(plaintext)
     }
