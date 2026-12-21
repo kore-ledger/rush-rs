@@ -1,6 +1,6 @@
 [package]
 name = "rush"
-version = "0.6.6"
+version = "0.6.7"
 edition = "2024"
 
 [dependencies]
@@ -33,7 +33,7 @@ default-members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.6.6"
+version = "0.6.7"
 edition = "2024"
 
 
@@ -43,7 +43,7 @@ futures =  { version = "0.3.31", features = ["async-await"] }
 serde = { version = "1.0.219", features = ["derive"] }
 tempfile = "3.22.0"
 thiserror = { version = "2.0.16" }
-tokio = { version = "1.54.2" }
+tokio = { version = "1.55.0" }
 tokio-util = { version = "0.7.16" }
 tracing ={ version = "0.1.41" }
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
